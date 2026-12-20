@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+out/
+tags.png
+.thumbs/
+library/

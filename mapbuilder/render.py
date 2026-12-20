@@ -1,0 +1,212 @@
+"""Draws a project as one flat picture in one language.
+
+Qt draws the text, because it shapes Indian and Arabic scripts correctly on every system.
+"""
+import math
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPen
+
+from . import project as proj
+from . import tags
+
+LATIN_EM = 0.70        # height of a capital letter as a share of the font size
+OTHER_SCRIPT = 1.1     # other scripts are set this much larger than Latin capitals to read as the same size
+MAX_GROW = 1.25        # a tag may get this much wider before its text is made smaller ...
+MIN_SHRINK = 0.8       # ... down to this share of its size
+_families = {}
+
+
+def family(lang):
+    file = proj.LANGS[lang][1]
+    if file not in _families:
+        font_id = QFontDatabase.addApplicationFont(str(proj.FONTS / file))
+        if font_id < 0:
+            raise OSError(f'cannot load font {file}')
+        _families[file] = QFontDatabase.applicationFontFamilies(font_id)[0]
+    return _families[file]
+
+
+def _qimage(rgba):
+    rgba = np.ascontiguousarray(rgba)
+    h, w = rgba.shape[:2]
+    return QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+
+
+def _font(lang, px):
+    font = QFont(family(lang))
+    font.setPixelSize(max(1, round(px)))
+    return font
+
+
+def _ink(font, line):
+    return QFontMetricsF(font).tightBoundingRect(line)
+
+
+def _text_size(lang, lines, px):
+    font = _font(lang, px)
+    return (max(QFontMetricsF(font).horizontalAdvance(line) for line in lines),
+            max(_ink(font, line).height() for line in lines))
+
+
+def _fit(lang, lines, px, width, slot):
+    """Font size, at most px, at which every line is no higher than `slot` and, if it can be, no wider than `width`."""
+    floor = px * MIN_SHRINK
+    while px > 6:
+        w, h = _text_size(lang, lines, px)
+        if h <= slot and (w <= width or px <= floor):
+            break
+        px -= 0.5
+    return px
+
+
+def _start_size(text, cap):
+    px = cap / LATIN_EM
+    return px if text.isascii() else px * OTHER_SCRIPT
+
+
+def _draw_lines(painter, lang, lines, px, ink, centre_x, top, height):
+    """Draws the lines centred on centre_x, each with its ink centred in an equal share of `height`."""
+    font = _font(lang, px)
+    painter.setFont(font)
+    painter.setPen(QColor(ink))
+    slot = height / len(lines)
+    for i, line in enumerate(lines):
+        box = _ink(font, line)
+        painter.drawText(QPointF(centre_x - box.width() / 2 - box.left(),
+                                 top + slot * (i + 0.5) - box.height() / 2 - box.top()), line)
+
+
+class Map:
+    """A project opened for drawing. The layers are prepared once; draw() is then quick for each language."""
+
+    def __init__(self, folder, layers=None, project=None, names=None):
+        """layers: the indexes of the layers to draw; all of them if not given.
+        project, names: used in place of the files, by the window, which changes them as you type."""
+        self.folder = Path(folder)
+        self.project = proj.load(folder) if project is None else project
+        self.shown = set(range(len(self.project['layers'])) if layers is None else layers)
+        self.names = proj.load_names() if names is None else names
+        base = proj.open_layer(folder, self.project['base'])
+        for x0, y0, x1, y1 in self.project.get('patch', []):
+            ring = np.concatenate([base[y0 - 4:y0, x0:x1].reshape(-1, 4), base[y1:y1 + 4, x0:x1].reshape(-1, 4),
+                                   base[y0:y1, x0 - 4:x0].reshape(-1, 4), base[y0:y1, x1:x1 + 4].reshape(-1, 4)])
+            base[y0:y1, x0:x1] = np.median(ring, axis=0)
+        self.size = base.shape[1], base.shape[0]
+        self.base = _qimage(base)
+        self.layers, self.sprites = [], {}
+        for index, name in enumerate(self.project['layers']):
+            layer = proj.open_layer(folder, name)
+            mine = [(n, label) for n, label in enumerate(self.project['labels']) if label['layer'] == index]
+            if any('cut' in label and not label.get('drop') for _, label in mine):
+                whole = tags.Image.fromarray(layer)
+                for n, label in mine:
+                    if 'cut' in label and not label.get('drop'):
+                        self.sprites[n] = tags.tag_sprite(whole, label)
+            for _, label in mine:
+                if not label.get('plain'):
+                    tags.erase(layer, label)
+            for x0, y0, x1, y1 in self.project.get('erase', []):
+                layer[y0:y1, x0:x1] = 0
+            self.layers.append(_qimage(layer))
+
+    def missing(self, lang):
+        """English names with no translation in this language."""
+        return sorted({label['text'] for label in self.project['labels'] if label.get('text')
+                       and label['layer'] in self.shown
+                       and not label.get('drop') and not proj.translated(self.names, label, lang)[1]})
+
+    def draw(self, lang, scale=1):
+        image = QImage(round(self.size[0] * scale), round(self.size[1] * scale), QImage.Format.Format_RGB32)
+        painter = QPainter(image)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
+                               | QPainter.RenderHint.SmoothPixmapTransform)
+        painter.scale(scale, scale)
+        painter.drawImage(0, 0, self.base)
+        for index, layer in enumerate(self.layers):
+            if index not in self.shown:
+                continue
+            painter.drawImage(0, 0, layer)
+            for n, label in enumerate(self.project['labels']):
+                if label['layer'] == index and label.get('text') and not label.get('drop'):
+                    text = proj.translated(self.names, label, lang)[0]
+                    if n in self.sprites:
+                        self._draw_tag(painter, label, self.sprites[n], lang, text)
+                    else:
+                        self._draw_plain(painter, label, lang, text)
+        painter.end()
+        return image
+
+    def save(self, out, langs, scale=1):
+        """Writes one PNG per language into `out` -> [(file, names not translated)]."""
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        some = len(self.shown) < len(self.layers)
+        suffix = '_layers' + ''.join(str(n + 1) for n in sorted(self.shown)) if some else ''
+        done = []
+        for lang in langs:
+            file = out / f'{self.folder.resolve().name}_{lang}{suffix}.png'
+            if not self.draw(lang, scale).save(str(file)):
+                raise OSError(f'cannot write {file}')
+            done.append((file, self.missing(lang)))
+        return done
+
+    def _draw_tag(self, painter, label, sprite, lang, text):
+        cx, cy, w, h = label['box']
+        cut, span, (top, bottom) = label['cut'], label['text_span'], label['rows']
+        lines = text.split('\n')
+        pad_l, pad_r = span[0] - cut[0], cut[1] - span[1]
+        caps = w - (cut[1] - cut[0])
+        slot = (bottom - top) * (1 - 2 * tags.BAND) / len(lines)
+        px = _fit(lang, lines, _start_size(text, label['cap']), w * MAX_GROW - caps - pad_l - pad_r, slot)
+        text_w = _text_size(lang, lines, px)[0]
+        middle = math.ceil(pad_l + text_w + pad_r)
+        new_w = caps + middle
+        art = _qimage(tags.stretch(sprite, cut, middle))
+        au, av = label['anchor']
+        c, s = math.cos(math.radians(label['angle'])), math.sin(math.radians(label['angle']))
+        dx = (au - 0.5) * (w - new_w)                     # keep the anchor point where it was
+        ncx, ncy = cx + dx * c, cy + dx * s
+        reach = (abs(c) * new_w + abs(s) * h) / 2         # keep the tag inside the picture
+        ncx = min(max(ncx, reach + 2), self.size[0] - reach - 2)
+        painter.save()
+        painter.translate(ncx, ncy)
+        painter.rotate(label['angle'])
+        painter.drawImage(QPointF(-new_w / 2 - tags.PAD, -h / 2 - tags.PAD), art)
+        text_top = -h / 2 + top + (bottom - top) * tags.BAND
+        _draw_lines(painter, lang, lines, px, label['ink'], -new_w / 2 + cut[0] + pad_l + text_w / 2,
+                    text_top, (bottom - top) * (1 - 2 * tags.BAND))
+        painter.restore()
+
+    def _draw_plain(self, painter, label, lang, text):
+        """Text alone (a label added by hand), or text on a plain plate (a tag whose artwork cannot be reused)."""
+        cx, cy, w, h = label['box']
+        lines = text.split('\n')
+        plate = 'fill' in label
+        cap = label.get('cap') or h * 0.4 / len(lines)
+        room = h * (0.7 if plate else 1)
+        px = _fit(lang, lines, _start_size(text, cap), w * (MAX_GROW if plate else 1) - (h * 0.6 if plate else 0),
+                  room / len(lines))
+        while not plate and px > 6 and _text_size(lang, lines, px)[0] > w:     # text alone must stay inside its box
+            px -= 0.5
+        painter.save()
+        if plate:
+            new_w = _text_size(lang, lines, px)[0] + h * 0.6
+            angle = math.radians(label['angle'])
+            dx = (label['anchor'][0] - 0.5) * (w - new_w)
+            cx, cy = cx + dx * math.cos(angle), cy + dx * math.sin(angle)
+        painter.translate(cx, cy)
+        painter.rotate(label.get('angle', 0))
+        if plate:
+            pen = QPen(QColor(label['ink']))
+            pen.setWidthF(1.5)
+            painter.setPen(pen)
+            painter.setBrush(QColor(label['fill']))
+            painter.drawRoundedRect(QRectF(-new_w / 2, -h / 2, new_w, h), 4, 4)
+            _draw_lines(painter, lang, lines, px, label['ink'], 0, -room / 2, room)
+            painter.restore()
+            return
+        _draw_lines(painter, lang, lines, px, label.get('ink', '#000000'), 0, -h / 2, h)
+        painter.restore()
