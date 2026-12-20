@@ -18,8 +18,13 @@ It has two pages.
   folder that has one sub-folder per atlas, each with a `maps` folder and a `SOURCE.txt`.
 - Type details into the table, or select rows and press **Find details with AI**: each picture goes to Claude
   (`claude-sonnet-5-5`), about one US cent a picture, and only empty details are filled in. This needs
-  `pip install anthropic` and Claude API credentials (`ANTHROPIC_API_KEY`, or `ant auth login`); nothing else
-  in Map Builder uses the network.
+  `pip install anthropic` and Claude API credentials (`ANTHROPIC_API_KEY`, or `ant auth login`).
+- **Remake with AI** sends the selected scans to Gemini (`gemini-nano-banana-3`). Each is drawn again as a base
+  without names and a transparent layer of English name tags, and becomes a new map in the library. Many atlas
+  plates are printed sideways, so it asks whether to turn them first. This needs `pip install google-genai` and
+  `GEMINI_API_KEY` for a project with billing on: two pictures, about 12 US cents a map. Type the names of the
+  tags in the editor afterwards, and compare them with the scan: the AI can misspell or misplace a name.
+- Nothing else in Map Builder uses the network.
 - **Remade as** records which library map was made from the selected scans. Search filters either list.
 
 **Editor**

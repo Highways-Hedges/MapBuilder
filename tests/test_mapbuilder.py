@@ -120,3 +120,68 @@ def test_new_map_keeps_its_sources_apart(tmp_path):
     assert project['base'] == 'source/base.png' and project['layers'] == ['source/layer1.png']
     assert sorted(f.name for f in (tmp_path / 'library' / 'nile' / 'source').iterdir()) == ['base.png', 'layer1.png']
     assert len(project['labels']) == 2 and proj.load(tmp_path / 'library' / 'nile') == project
+
+
+def test_remake_keeps_a_paid_base_when_the_tags_fail(tmp_path, monkeypatch):
+    from mapbuilder import remake
+    monkeypatch.setattr(proj, 'LIBRARY', tmp_path / 'library')
+    Image.new('RGB', (600, 900), (200, 180, 150)).save(tmp_path / 'scan.jpg')
+    scan = dict(id='atlas/atlas_p001', title='The Nile', region='Egypt', period='', keywords=[], remade='')
+    base, tags = Image.new('RGB', (400, 300), (240, 230, 200)), Image.fromarray(layer_with_tags())
+    answers, asked = [base, tags.convert('RGB'), tags, base, tags], []
+
+    def ask(pictures, prompt, aspect, transparent):
+        asked.append((len(pictures), aspect, transparent))
+        return answers.pop(0)
+    monkeypatch.setattr(remake, 'ask', ask)
+    try:
+        remake.remake(scan, tmp_path / 'scan.jpg', -90)
+        assert False, 'a solid background must be refused'
+    except remake.RemakeError:
+        pass
+    assert not (tmp_path / 'library' / 'the_nile').exists()
+    assert remake.remake(scan, tmp_path / 'scan.jpg', -90) == 'the_nile'
+    assert asked == [(1, '3:2', False), (2, '3:2', True), (2, '3:2', True)]     # the base was asked for once
+    project = proj.load(tmp_path / 'library' / 'the_nile')
+    assert len(project['labels']) == 2 and project['about'] == {'title': 'The Nile', 'region': 'Egypt'}
+    assert remake.remake(scan, tmp_path / 'scan.jpg') == 'the_nile_2'
+    assert asked[-1][1] == '2:3'
+
+
+def test_remake_request_asks_for_a_transparent_background(monkeypatch):
+    """What goes over the wire, with a stand-in for Gemini's server."""
+    import base64, io, json, threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import pytest
+    pytest.importorskip('google.genai')
+    from mapbuilder import remake
+    seen, png = [], io.BytesIO()
+    Image.new('RGBA', (30, 20), (1, 2, 3, 0)).save(png, 'PNG')
+
+    class Server(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
+            picture = dict(inlineData=dict(mimeType='image/png', data=base64.b64encode(png.getvalue()).decode()))
+            answer = json.dumps(dict(candidates=[dict(content=dict(parts=[picture]), finishReason='STOP')])).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *args):
+            pass
+    server = HTTPServer(('127.0.0.1', 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv('GOOGLE_GEMINI_BASE_URL', f'http://127.0.0.1:{server.server_port}')
+    monkeypatch.delenv('GOOGLE_API_KEY', raising=False)
+    monkeypatch.setenv('GEMINI_API_KEY', 'stand-in')
+    try:
+        picture = remake.ask([Image.new('RGB', (60, 40))], 'tags', '3:2', True)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert picture.mode == 'RGBA' and picture.size == (30, 20)
+    path, body = seen[0]
+    assert remake.MODEL in path
+    assert body['generationConfig']['imageConfig'] == {'aspectRatio': '3:2', 'imageSize': '2K', 'background': 'transparent'}

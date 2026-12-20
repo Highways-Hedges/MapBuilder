@@ -2,20 +2,24 @@
 
 Catalogue details (title, region, period, keywords) are typed into the tables or filled in by Claude.
 """
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 from PIL import Image
 from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog, QHBoxLayout, QHeaderView,
-                               QInputDialog, QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+                               QInputDialog, QLineEdit, QMessageBox, QProgressDialog, QPushButton, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
 from . import catalogue, library
 from . import project as proj
+from . import remake
 
 DETAIL_COLUMNS = {3: 'title', 4: 'region', 5: 'period', 6: 'keywords'}
 ID = Qt.ItemDataRole.UserRole
+TURNS = {'The scans are the right way up': 0, 'Turn clockwise first (the title reads upwards)': -90,
+         'Turn anticlockwise first (the title reads downwards)': 90, 'Turn upside down first': 180}
 
 
 def _table(headers):
@@ -64,6 +68,8 @@ class LibraryView(QWidget):
                 ('Open', self.open_selected, 'A map opens in the editor; a scan opens in your picture viewer.'),
                 ('Find details with AI', self.identify, 'Sends the selected pictures to Claude and fills in the '
                                                         'details that are still empty.'),
+                ('Remake with AI…', self.remake, 'Sends the selected scans to Gemini, which draws each again as a base '
+                                                 'and a layer of name tags, and adds them to the library.'),
                 ('Remade as…', self.link, 'Records which library map was made from the selected scans.'),
                 ('List scans in folder…', self.choose_scans, 'Lists the pictures of a folder of scanned atlases.')):
             button = QPushButton(text)
@@ -251,3 +257,48 @@ class LibraryView(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         self.window.statusBar().showMessage(f'Details found for {filled} picture(s).')
+
+    def remake(self):
+        scans = [self.scan(key) for _, key in self.selected()] if self.on_scans() else []
+        scans = [scan for scan in scans if not scan['remade']]
+        if not scans:
+            QMessageBox.information(self, 'Map Builder', 'Select one or more rows under "Scanned maps" that are not '
+                                                         'remade yet.')
+            return
+        turn, ok = QInputDialog.getItem(
+            self, 'Remake with AI',
+            f'Send {len(scans)} scan(s) to Gemini ({remake.MODEL})?\n\nEach map is two pictures, {remake.COST} a map, '
+            'billed to your Gemini API account.\nThe turn below is used for all the selected scans.', list(TURNS), 0, False)
+        if not ok:
+            return
+        progress = QProgressDialog('', 'Stop after this map', 0, len(scans), self)
+        progress.setWindowTitle('Remake with AI')
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        step, made, problem = [''], [], ''
+        with ThreadPoolExecutor(1) as worker:       # a picture can take minutes; the window must stay alive
+            for count, scan in enumerate(scans):
+                if progress.wasCanceled():
+                    break
+                progress.setValue(count)
+                job = worker.submit(remake.remake, scan, library.scans_root(self.scans) / scan['file'], TURNS[turn],
+                                    lambda text: step.__setitem__(0, text))
+                while not job.done():
+                    progress.setLabelText(f'Map {count + 1} of {len(scans)}: {step[0]}…')
+                    QApplication.processEvents()
+                    wait([job], timeout=0.05)
+                try:
+                    scan['remade'] = job.result()
+                except (remake.RemakeError, OSError) as error:      # OSError: a scan that cannot be read, a full disk
+                    problem = str(error)
+                    break
+                library.save_scans(self.scans)
+                made.append(scan['remade'])
+        progress.close()
+        progress.deleteLater()
+        self.refresh()
+        if problem:
+            QMessageBox.warning(self, 'Remake with AI', f'{problem}\n\n{len(made)} of {len(scans)} map(s) were made.')
+        self.window.statusBar().showMessage(f'{len(made)} map(s) made. Open each one to type the names on its tags.')
