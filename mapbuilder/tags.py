@@ -63,6 +63,22 @@ def _shrink(mask, r):
     return np.array(Image.fromarray(mask).filter(ImageFilter.MinFilter(2 * r + 1)))
 
 
+def pins(rgba):
+    """Where a layer's red pins are (boolean array). A pin that touches a tag is not part of it."""
+    r, g, b = (rgba[..., i].astype(np.int16) for i in range(3))
+    red = (rgba[..., 3] >= SOLID) & (r > 130) & (r - g > 70) & (r - b > 70)
+    regions, count = _label(red)
+    round_ones = []
+    for n in np.flatnonzero(np.bincount(regions.ravel(), minlength=1) >= 50):
+        if n == 0:
+            continue
+        ys, xs = np.nonzero(regions == n)
+        h, w = np.ptp(ys) + 1, np.ptp(xs) + 1
+        if 8 <= min(h, w) and max(h, w) <= min(60, 1.5 * min(h, w)) and len(ys) > 0.6 * h * w:
+            round_ones.append(n)
+    return _grow(np.isin(regions, round_ones), 2) & (rgba[..., 3] > 0)
+
+
 def _fit_box(ys, xs):
     """Smallest rotated rectangle around the points -> (cx, cy, w, h, angle), w the long side.
     angle is clockwise on screen, in degrees, between -90 and 90; an upright fit wins a near tie."""
@@ -105,9 +121,23 @@ def _hex(rgb):
     return '#%02x%02x%02x' % tuple(int(round(float(v))) for v in rgb[:3])
 
 
+def _letters(dark, solid):
+    """The letters on a tag -> [(x0, y0, x1, y1)]: dark regions that do not reach the tag's rim, as its border
+    and the folds of a ribbon do."""
+    regions, count = _label(dark)
+    rim = _grow(~np.pad(solid, 1), 2)[1:-1, 1:-1]
+    found = []
+    for n in set(range(1, count + 1)) - set(np.unique(regions[rim]).tolist()):
+        ys, xs = np.nonzero(regions == n)
+        if np.ptp(ys) >= 7:
+            found.append((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+    return found
+
+
 def slice_sprite(sprite, pad=PAD):
     """Where the caps end and the text sits in an upright tag sprite (RGBA array).
-    -> dict(cut=[l, r], text_span=[l, r], rows=[top, bottom], lines, cap, ink), or None if no text is found.
+    -> dict(cut=[l, r], text_span=[l, r], rows=[top, bottom], lines, cap, ink), or None if no text is found, or
+    dict(cap) if the tag is not one straight plate (it is curved or stepped), so that letters lie outside the cut.
     cut and text_span are in pixels from the tag's left edge; rows are the name plate's, from its top edge;
     cap is the height of a capital letter; ink is the text colour."""
     body = sprite[pad:-pad, pad:-pad].astype(np.float32)
@@ -120,10 +150,12 @@ def slice_sprite(sprite, pad=PAD):
     if paper - darkest < 40:
         return None
     dark = solid & (luma < paper - 0.4 * (paper - darkest))
+    letters = _letters(dark, solid)
+    odd = dict(cap=float(np.median([y1 - y0 for _, y0, _, y1 in letters]))) if letters else None
     # the rows the name plate itself covers: a ribbon's tails hang lower than its plate
     plate = np.flatnonzero(solid[:, w // 3:w - w // 3].mean(axis=1) > 0.9)
     if len(plate) < 8:
-        return None
+        return odd
     top, bottom = int(plate[0]), int(plate[-1]) + 1
     rows = slice(top + round((bottom - top) * BAND), bottom - round((bottom - top) * BAND))
     clean = (solid[rows] & ~dark[rows]).all(axis=0)          # columns that are plain tag colour
@@ -139,8 +171,10 @@ def slice_sprite(sprite, pad=PAD):
         return None
     a, b = first_clean(range(w)), first_clean(range(w - 1, -1, -1))
     if a is None or b is None or b - a < 6:
-        return None
+        return odd
     left, right = a - 2, b + 3                               # cut = first clean column / one past the last
+    if any(x0 < left or x1 > right or (y0 + y1) / 2 < top or (y0 + y1) / 2 > bottom for x0, y0, x1, y1 in letters):
+        return odd
     ink_cols = np.flatnonzero(inked[left:right]) + left
     if not len(ink_cols):
         return None
@@ -158,14 +192,16 @@ def slice_sprite(sprite, pad=PAD):
 def find_tags(rgba):
     """All tags in a layer (RGBA array) -> list of dicts: box, angle, anchor, and slice_sprite()'s fields.
     A tag whose artwork cannot be cut up (no text found, or a shape that is not one plate) has box, angle,
-    anchor, and its two colours: fill and ink."""
+    anchor, and its two colours: fill and ink; and cap, if its letters were found."""
+    pin = pins(rgba)
+    rgba = np.where(pin[..., None], 0, rgba).astype(np.uint8)
     solid = rgba[..., 3] >= SOLID
     blobs = _grow(_shrink(solid, THIN), THIN) & solid
     labels, count = _label(blobs)
     near_tag = _grow(blobs, 3)
     layer = Image.fromarray(rgba)
     # what a tag is attached to: opaque artwork that is not part of any tag (a pin, a leader line)
-    other = Image.fromarray(((solid & ~near_tag) * 255).astype(np.uint8))
+    other = Image.fromarray((((solid & ~near_tag) | pin) * 255).astype(np.uint8))
     tags = []
     for n in range(1, count + 1):
         ys, xs = np.nonzero(labels == n)
@@ -183,11 +219,11 @@ def find_tags(rgba):
                              round(float(np.clip((ay.mean() - PAD) / box[3], 0, 1)), 2)]
         sprite = np.array(upright(layer, box, angle))
         cut = slice_sprite(sprite)
-        if not cut:
+        if not cut or 'cut' not in cut:
             pixels = sprite[PAD:-PAD, PAD:-PAD]
             pixels = pixels[pixels[..., 3] >= SOLID].astype(np.float32)
             order = np.argsort(_luma(pixels))
-            cut = dict(fill=_hex(np.median(pixels[:, :3], axis=0)), ink=_hex(pixels[order[:max(1, len(order) // 50)], :3].mean(axis=0)))
+            cut = dict(cut or {}, fill=_hex(np.median(pixels[:, :3], axis=0)), ink=_hex(pixels[order[:max(1, len(order) // 50)], :3].mean(axis=0)))
         tag.update(cut)
         tags.append(tag)
     tags.sort(key=lambda t: (round(t['box'][1] / 40), t['box'][0]))

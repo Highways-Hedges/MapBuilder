@@ -188,3 +188,40 @@ def test_remake_request_asks_for_a_transparent_background(monkeypatch):
     assert [part['type'] for part in body['input'][0]['content']] == ['image', 'text']
     assert body['response_format'] == {'type': 'image', 'aspect_ratio': '3:2', 'image_size': '2K', 'mime_type': 'image/png',
                                        'background': 'transparent'}
+
+
+def stepped_tag_and_pins():
+    """A two-line tag that is wide above and narrow below, and a tag with a red pin touching its right side."""
+    image = Image.new('RGBA', (500, 300), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype(FONT, 26)
+    draw.rounded_rectangle([60, 40, 380, 84], 8, fill=(170, 205, 235, 255))
+    draw.rounded_rectangle([160, 70, 280, 120], 8, fill=(170, 205, 235, 255))
+    draw.text((220, 62), 'MEDITERRANEAN', font=font, fill=(20, 40, 80, 255), anchor='mm')
+    draw.text((220, 98), 'SEA', font=font, fill=(20, 40, 80, 255), anchor='mm')
+    draw.rounded_rectangle([200, 200, 290, 236], 6, fill=(245, 238, 220, 255))
+    draw.text((242, 218), 'Tyre', font=font, fill=(40, 30, 20, 255), anchor='mm')
+    draw.ellipse([284, 208, 304, 228], fill=(200, 35, 40, 255))
+    return np.array(image)
+
+
+def test_a_stepped_tag_is_redrawn_as_a_plate_and_pins_are_not_tags():
+    sea, tyre = tags.find_tags(stepped_tag_and_pins())
+    assert 'cut' not in sea and sea['fill'] == '#aacdeb' and sea['cap'] == pytest.approx(18, abs=3)
+    assert tyre['box'][0] + tyre['box'][2] / 2 <= 292 and tyre['anchor'][0] > 0.9 and 'cut' in tyre
+
+
+def test_export_leaves_no_old_letters_and_keeps_the_pin(tmp_path):
+    from PySide6.QtGui import QGuiApplication
+    from mapbuilder.render import Map
+    app = QGuiApplication.instance() or QGuiApplication([])
+    Image.new('RGB', (500, 300), (240, 230, 200)).save(tmp_path / 'base.png')
+    Image.fromarray(stepped_tag_and_pins()).save(tmp_path / 'layer.png')
+    project = proj.detect(tmp_path, dict(base='base.png', layers=['layer.png'], labels=[]))
+    for label, text in zip(project['labels'], ('I\nI', 'I')):
+        label['text'] = text
+    picture = Map(tmp_path, project=project, names={}).draw('en')
+    paper = picture.pixelColor(5, 5)
+    assert all(picture.pixelColor(x, y) == paper for x in range(60, 150, 3) for y in range(40, 84, 3))
+    assert picture.pixelColor(294, 218).name() == '#c82328'
+    del app

@@ -13,7 +13,8 @@ project.json:
     box      [centre x, centre y, width, height] of the original tag; angle: its turn, clockwise degrees
     anchor   the point of the tag that stays in place when its width changes, as [0-1, 0-1] of the box
     cut, text_span, rows, lines, cap, ink   how the tag's artwork is cut up (see tags.py)
-    fill, ink  in place of those, for a tag that cannot be cut up: it is redrawn as a plain plate
+    fill, ink  in place of those, for a tag that cannot be cut up: it is redrawn as a plain plate,
+               just high enough for its text if it also has cap (the height of its letters)
     drop       true: remove the tag and draw nothing
     translate  false: the same text in every language
     plain      true: text added by hand, of `cap` height, centred in the box; nothing is removed

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPen
 
 from . import project as proj
@@ -96,9 +96,12 @@ class Map:
             base[y0:y1, x0:x1] = np.median(ring, axis=0)
         self.size = base.shape[1], base.shape[0]
         self.base = _qimage(base)
-        self.layers, self.sprites = [], {}
+        self.layers, self.pins, self.sprites = [], [], {}
         for index, name in enumerate(self.project['layers']):
             layer = proj.open_layer(folder, name)
+            pin = tags.pins(layer)[..., None]           # drawn last, so that no tag covers one
+            pins = np.where(pin, layer, 0).astype(np.uint8)
+            layer = np.where(pin, 0, layer).astype(np.uint8)
             mine = [(n, label) for n, label in enumerate(self.project['labels']) if label['layer'] == index]
             if any('cut' in label and not label.get('drop') for _, label in mine):
                 whole = tags.Image.fromarray(layer)
@@ -109,7 +112,8 @@ class Map:
                 if not label.get('plain'):
                     tags.erase(layer, label)
             for x0, y0, x1, y1 in self.project.get('erase', []):
-                layer[y0:y1, x0:x1] = 0
+                layer[y0:y1, x0:x1] = pins[y0:y1, x0:x1] = 0
+            self.pins.append(_qimage(pins))
             self.layers.append(_qimage(layer))
 
     def missing(self, lang):
@@ -136,6 +140,7 @@ class Map:
                         self._draw_tag(painter, label, self.sprites[n], lang, text)
                     else:
                         self._draw_plain(painter, label, lang, text)
+            painter.drawImage(0, 0, self.pins[index])
         painter.end()
         return image
 
@@ -186,6 +191,9 @@ class Map:
         lines = text.split('\n')
         plate = 'fill' in label
         cap = label.get('cap') or h * 0.4 / len(lines)
+        own = plate and 'cap' in label          # a curved or stepped tag: a plate as high as its text needs
+        if own:
+            old_h, h = h, min(h, cap * (1.9 * len(lines) + 0.4))
         room = h * (0.7 if plate else 1)
         px = _fit(lang, lines, _start_size(text, cap), w * (MAX_GROW if plate else 1) - (h * 0.6 if plate else 0),
                   room / len(lines))
@@ -196,15 +204,18 @@ class Map:
             new_w = _text_size(lang, lines, px)[0] + h * 0.6
             angle = math.radians(label['angle'])
             dx = (label['anchor'][0] - 0.5) * (w - new_w)
-            cx, cy = cx + dx * math.cos(angle), cy + dx * math.sin(angle)
+            dy = (label['anchor'][1] - 0.5) * (old_h - h) if own else 0
+            cx += dx * math.cos(angle) - dy * math.sin(angle)
+            cy += dx * math.sin(angle) + dy * math.cos(angle)
         painter.translate(cx, cy)
         painter.rotate(label.get('angle', 0))
         if plate:
             pen = QPen(QColor(label['ink']))
             pen.setWidthF(1.5)
-            painter.setPen(pen)
+            painter.setPen(Qt.PenStyle.NoPen if own else pen)
             painter.setBrush(QColor(label['fill']))
-            painter.drawRoundedRect(QRectF(-new_w / 2, -h / 2, new_w, h), 4, 4)
+            corner = cap * 0.4 if own else 4
+            painter.drawRoundedRect(QRectF(-new_w / 2, -h / 2, new_w, h), corner, corner)
             _draw_lines(painter, lang, lines, px, label['ink'], 0, -room / 2, room)
             painter.restore()
             return
