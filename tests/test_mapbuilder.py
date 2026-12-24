@@ -234,6 +234,15 @@ def test_a_ribbon_is_cut_beside_its_name_not_in_its_tails():
     assert 90 < left < 100 and 300 < right < 311
 
 
+def test_a_tag_that_stands_on_end_is_read_upwards():
+    tag = Image.new('RGBA', (160, 36), (200, 220, 240, 255))
+    ImageDraw.Draw(tag).text((80, 18), 'Jordan', font=ImageFont.truetype(FONT, 18), fill=(0, 0, 0, 255), anchor='mm')
+    layer = Image.new('RGBA', (200, 300), (0, 0, 0, 0))
+    layer.paste(tag.rotate(90, expand=True), (80, 60))
+    jordan, = tags.find_tags(np.array(layer))
+    assert jordan['angle'] == -90 and jordan['box'][2:] == [160, 36] and jordan['lines'] == 1
+
+
 def test_a_stepped_tag_is_redrawn_as_a_plate_and_pins_are_not_tags():
     sea, tyre = tags.find_tags(stepped_tag_and_pins())
     assert 'cut' not in sea and sea['fill'] == '#aacdeb' and sea['cap'] == pytest.approx(18, abs=3)

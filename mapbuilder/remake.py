@@ -38,7 +38,9 @@ see-through tint with its boundary line, and keep every route line and arrow. Sa
 - Add nothing: draw no lake, river, island, border or town that is not in the scan. The map shows ancient times, \
 so there are no reservoirs behind modern dams (none on the Euphrates or the Tigris) and no canals.
 - Leave the title cartouche and border margins completely blank (empty shapes only, no letters or numbers).
-- Leave out the scale bar, the legend, the page edges and anything that is not the map.
+- Leave out the scale bar, the page edges and anything that is not the map.
+- If the scan has a key that explains its colours or lines, draw it as a plain cream box with only the small colour \
+squares or line samples, one under another, and leave the space beside each blank. If it has none, draw none.
 - Keep the map the same way up as in the scan.
 - Output a flat, clean, print-ready cartographic base layer.
 """
@@ -61,6 +63,8 @@ numbers, scale bar or legend. Everything outside the tags is fully transparent.
 - Every tag is one straight, flat box or ribbon. It may be turned to follow a river or a coast, but never bent, \
 curved or stepped; a name on two lines is in one plain rectangle.
 - A tag must not hide what it names: put the tag of a small island or lake beside it.
+- Draw no colour squares or line samples: they are on Image 2 if the map has a key. Put the words of the key beside \
+them, one small cream tag for each.
 - One name per tag. Tags must not touch or cover one another; where places are crowded, move the tag aside and \
 join it to its pin with a thin line.
 - Copy every name from Image 1 in English, with the spelling exactly as printed there.

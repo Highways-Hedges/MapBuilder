@@ -224,6 +224,8 @@ def find_tags(rgba):
         if len(ys) < MIN_SIDE * MIN_SIDE:
             continue
         cx, cy, w, h, angle = _fit_box(ys.astype(np.float64), xs.astype(np.float64))
+        if h > 1.8 * w:                        # a tag on end, beside a river: its name is read upwards
+            w, h, angle = h, w, -90
         if h < MIN_SIDE:
             continue
         box = [round(float(cx), 1), round(float(cy), 1), round(w), round(h)]
