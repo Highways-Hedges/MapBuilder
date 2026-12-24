@@ -59,7 +59,8 @@ The same work from the command line (`python -m mapbuilder -h`):
 
 `names.json` holds every name in every language, keyed by the English name in lower case. An entry with
 `"_check": true` was translated without a source to copy from and has not been checked by a reader of the
-language. The others come from `Bible-Indic/maps/i18n`. A name with no translation is drawn in English, and
+language. `"_ref"` names the verse whose Tamil spelling was taken (e.g. `Genesis 12:6`), so a reader can
+check it. The others come from `Bible-Indic/maps/i18n`. A name with no translation is drawn in English, and
 `export` lists it.
 
 ## Languages and fonts
