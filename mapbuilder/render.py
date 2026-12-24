@@ -190,7 +190,10 @@ class Map:
             painter.drawRect(QRectF(x + 1.5 * u + bar * part / 4, y + 2.4 * u, bar / 4, 0.6 * u))
         for number, unit, top in ((f"{scale['length']:g}", scale['unit'], 0.5 * u),
                                   (_round_metric(scale['length'] * factor), metric, 3.3 * u)):
-            line = f"{number} {proj.translated(self.names, {'text': unit}, lang)[0]}"
+            word = proj.translated(self.names, {'text': unit}, lang)[0]
+            if word == 'miles' and scale['length'] <= 1:
+                word = 'mile'                             # English only: "1 mile", "0.5 mile"
+            line = f"{number} {word}"
             px = _fit(lang, [line], 1.7 * u, w - u, 1.6 * u)
             _draw_lines(painter, lang, [line], px, '#1c1c20', x + w / 2, y + top, 1.6 * u)
 
