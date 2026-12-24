@@ -263,3 +263,22 @@ def test_export_leaves_no_old_letters_and_keeps_the_pin(tmp_path):
     assert all(picture.pixelColor(x, y) == paper for x in range(60, 150, 3) for y in range(40, 84, 3))
     assert picture.pixelColor(294, 218).name() == '#c82328'
     del app
+
+
+def test_draws_a_scale_bar_as_long_as_the_distance_it_names(tmp_path, monkeypatch):
+    from PySide6.QtGui import QGuiApplication
+    from mapbuilder.render import Map
+    app = QGuiApplication.instance() or QGuiApplication([])
+    Image.new('RGB', (1000, 600), (120, 160, 120)).save(tmp_path / 'base.png')
+    scale = dict(left=100, top=400, length=50, unit='miles', per_unit=6)
+    proj.save(tmp_path, dict(base='base.png', layers=[], scale=scale, labels=[]))
+    monkeypatch.setattr(proj, 'NAMES', tmp_path / 'names.json')
+    (tmp_path / 'names.json').write_text(json.dumps({'miles': {'ta': 'மைல்'}}), encoding='utf-8')
+    the_map = Map(tmp_path)
+    assert the_map.missing('en') == [] and the_map.missing('ta') == ['km']
+    image = the_map.draw('en')
+    bar = [x for x in range(105, 425) if image.pixelColor(x, 427).name() in ('#3c3832', '#ffffff')]
+    assert bar[0] == pytest.approx(115, abs=2) and bar[-1] == pytest.approx(415, abs=2)       # 50 miles x 6 pixels
+    assert all(image.pixelColor(x, y).green() == 160 for x in range(0, 1000, 3) for y in range(0, 395, 3))
+    assert min(image.pixelColor(x, y).lightness() for x in range(200, 330) for y in range(406, 420)) < 80   # its text
+    del app

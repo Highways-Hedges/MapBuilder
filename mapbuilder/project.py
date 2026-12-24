@@ -7,6 +7,8 @@ project.json:
   layers   transparent pictures drawn over it, in order; each holds tags
   erase    [x0, y0, x1, y1] areas made transparent in every layer (a watermark)
   patch    [x0, y0, x1, y1] areas of the base painted over with the colour around them
+  scale    an optional scale bar: left, top (pixels, the corner of its plate), length (in units),
+           unit ("miles" or "feet") and per_unit (pixels in one unit)
   labels   one per name on the map:
     layer    index into layers
     text     the English name; "\\n" starts a new line

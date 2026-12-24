@@ -16,6 +16,7 @@ LATIN_EM = 0.70        # height of a capital letter as a share of the font size
 OTHER_SCRIPT = 1.1     # other scripts are set this much larger than Latin capitals to read as the same size
 MAX_GROW = 1.25        # a tag may get this much wider before its text is made smaller ...
 MIN_SHRINK = 0.8       # ... down to this share of its size
+METRIC = {'miles': (1.609344, 'km'), 'feet': (0.3048, 'm')}
 _families = {}
 
 
@@ -79,6 +80,16 @@ def _draw_lines(painter, lang, lines, px, ink, centre_x, top, height):
                                  top + slot * (i + 0.5) - box.height() / 2 - box.top()), line)
 
 
+def scale_box(scale, width):
+    """[x, y, w, h] of the scale bar's plate on a picture `width` pixels wide."""
+    u = width / 100
+    return [scale['left'], scale['top'], scale['length'] * scale['per_unit'] + 3 * u, 5.4 * u]
+
+
+def _round_metric(value):
+    return f'{value:.1f}'.rstrip('0').rstrip('.') if value < 10 else str(round(value))
+
+
 class Map:
     """A project opened for drawing. The layers are prepared once; draw() is then quick for each language."""
 
@@ -120,7 +131,12 @@ class Map:
         """English names with no translation in this language."""
         return sorted({label['text'] for label in self.project['labels'] if label.get('text')
                        and label['layer'] in self.shown
-                       and not label.get('drop') and not proj.translated(self.names, label, lang)[1]})
+                       and not label.get('drop') and not proj.translated(self.names, label, lang)[1]}
+                      | {unit for unit in self._units() if not proj.translated(self.names, {'text': unit}, lang)[1]})
+
+    def _units(self):
+        scale = self.project.get('scale')
+        return [scale['unit'], METRIC[scale['unit']][1]] if scale else []
 
     def draw(self, lang, scale=1):
         image = QImage(round(self.size[0] * scale), round(self.size[1] * scale), QImage.Format.Format_RGB32)
@@ -141,6 +157,8 @@ class Map:
                     else:
                         self._draw_plain(painter, label, lang, text)
             painter.drawImage(0, 0, self.pins[index])
+        if self.project.get('scale'):
+            self._draw_scale(painter, lang)
         painter.end()
         return image
 
@@ -157,6 +175,24 @@ class Map:
                 raise OSError(f'cannot write {file}')
             done.append((file, self.missing(lang)))
         return done
+
+    def _draw_scale(self, painter, lang):
+        """A bar in four parts: the length in miles or feet above it, the same length in metric below."""
+        scale, u = self.project['scale'], self.size[0] / 100
+        x, y, w, h = scale_box(scale, self.size[0])
+        factor, metric = METRIC[scale['unit']]
+        painter.setPen(QPen(QColor('#3c3832'), u * 0.1))
+        painter.setBrush(QColor('#f8eed8'))
+        painter.drawRoundedRect(QRectF(x, y, w, h), u * 0.4, u * 0.4)
+        bar = scale['length'] * scale['per_unit']
+        for part in range(4):
+            painter.setBrush(QColor('#3c3832' if part % 2 == 0 else '#ffffff'))
+            painter.drawRect(QRectF(x + 1.5 * u + bar * part / 4, y + 2.4 * u, bar / 4, 0.6 * u))
+        for number, unit, top in ((f"{scale['length']:g}", scale['unit'], 0.5 * u),
+                                  (_round_metric(scale['length'] * factor), metric, 3.3 * u)):
+            line = f"{number} {proj.translated(self.names, {'text': unit}, lang)[0]}"
+            px = _fit(lang, [line], 1.7 * u, w - u, 1.6 * u)
+            _draw_lines(painter, lang, [line], px, '#1c1c20', x + w / 2, y + top, 1.6 * u)
 
     def _draw_tag(self, painter, label, sprite, lang, text):
         cx, cy, w, h = label['box']
