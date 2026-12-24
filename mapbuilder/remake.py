@@ -30,6 +30,13 @@ STRICT REQUIREMENTS:
 - Remove ALL text, place names, titles, legend text, scale numbers, and coordinate labels completely.
 - Keep all geographic features faithful to the original scan: coastlines, rivers, lakes, mountain ranges, \
 deserts, and any inset map frames.
+- Draw the land anew in the natural colours of shaded relief: green lowlands, tan and brown uplands and desert. Do \
+not copy the flat colour wash, the paper or the engraved hachures of the scan.
+- Over that relief, keep the kingdoms, provinces and tribes that the scan sets apart by colour, each as a \
+see-through tint with its boundary line, and keep every route line and arrow. Same place and shape as in the scan.
+- Look for single letters of widely spaced names (such as I S R A E L) and remove every one of them.
+- Add nothing: draw no lake, river, island, border or town that is not in the scan. The map shows ancient times, \
+so there are no reservoirs behind modern dams (none on the Euphrates or the Tigris) and no canals.
 - Leave the title cartouche and border margins completely blank (empty shapes only, no letters or numbers).
 - Leave out the scale bar, the legend, the page edges and anything that is not the map.
 - Keep the map the same way up as in the scan.
@@ -51,9 +58,16 @@ numbers, scale bar or legend. Everything outside the tags is fully transparent.
   * Seas/Rivers: soft blue rounded tag box
   * Mountains/Peaks: muted green rounded tag box
   * The map's title: one cream rounded tag box, in the empty title cartouche of Image 2 if there is one
+- Every tag is one straight, flat box or ribbon. It may be turned to follow a river or a coast, but never bent, \
+curved or stepped; a name on two lines is in one plain rectangle.
+- A tag must not hide what it names: put the tag of a small island or lake beside it.
 - One name per tag. Tags must not touch or cover one another; where places are crowded, move the tag aside and \
 join it to its pin with a thin line.
 - Copy every name from Image 1 in English, with the spelling exactly as printed there.
+"""
+
+NAMES_PROMPT = """
+The names on the map have been read and checked. Draw a tag for every one of these, once each, and no others:
 """
 
 
@@ -111,7 +125,7 @@ def ask(pictures, prompt, aspect, transparent):
 def remake(scan, picture, turn=0, report=lambda text: None):
     """Makes a library map from a scan -> the map's name.
 
-    scan: its entry in scans.json. picture: its file. turn: degrees to turn the scan anticlockwise first.
+    scan: its entry in scans.json; "names", if it has any, is text that lists the names on the map. picture: its file. turn: degrees to turn the scan anticlockwise first.
     Pictures are paid for, so each is kept in library/.remake/ as soon as it arrives; if the second request
     fails, the next try starts from the base that is already there.
     """
@@ -128,7 +142,8 @@ def remake(scan, picture, turn=0, report=lambda text: None):
         ask([original], BASE_PROMPT, aspect, False).convert('RGB').save(work / 'base.png')
     base = Image.open(work / 'base.png')
     report('making the name tags')
-    tags = ask([original, base], LABELS_PROMPT, aspect, True).convert('RGBA')
+    prompt = LABELS_PROMPT + (NAMES_PROMPT + scan['names'] + '\n' if scan.get('names') else '')
+    tags = ask([original, base], prompt, aspect, True).convert('RGBA')
     tags.save(work / 'layer1.png')
     if tags.getchannel('A').getextrema()[0] > 0:
         raise RemakeError(f'Gemini drew the name tags on a solid background. The picture is kept in {work}. '
