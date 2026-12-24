@@ -14,6 +14,7 @@ from . import tags
 
 LATIN_EM = 0.70        # height of a capital letter as a share of the font size
 OTHER_SCRIPT = 1.1     # other scripts are set this much larger than Latin capitals to read as the same size
+SIZE = {'ta': 0.85}   # languages set smaller than the rest
 MAX_GROW = 1.25        # a tag may get this much wider before its text is made smaller ...
 MIN_SHRINK = 0.8       # ... down to this share of its size
 METRIC = {'miles': (1.609344, 'km'), 'feet': (0.3048, 'm')}
@@ -63,8 +64,8 @@ def _fit(lang, lines, px, width, slot):
     return px
 
 
-def _start_size(text, cap):
-    px = cap / LATIN_EM
+def _start_size(lang, text, cap):
+    px = cap / LATIN_EM * SIZE.get(lang, 1)
     return px if text.isascii() else px * OTHER_SCRIPT
 
 
@@ -194,7 +195,7 @@ class Map:
             if word == 'miles' and scale['length'] <= 1:
                 word = 'mile'                             # English only: "1 mile", "0.5 mile"
             line = f"{number} {word}"
-            px = _fit(lang, [line], 1.7 * u, w - u, 1.6 * u)
+            px = _fit(lang, [line], 1.7 * u * SIZE.get(lang, 1), w - u, 1.6 * u)
             _draw_lines(painter, lang, [line], px, '#1c1c20', x + w / 2, y + top, 1.6 * u)
 
     def _draw_tag(self, painter, label, sprite, lang, text):
@@ -204,7 +205,7 @@ class Map:
         pad_l, pad_r = span[0] - cut[0], cut[1] - span[1]
         caps = w - (cut[1] - cut[0])
         slot = (bottom - top) * (1 - 2 * tags.BAND) / len(lines)
-        px = _fit(lang, lines, _start_size(text, label['cap']), w * MAX_GROW - caps - pad_l - pad_r, slot)
+        px = _fit(lang, lines, _start_size(lang, text, label['cap']), w * MAX_GROW - caps - pad_l - pad_r, slot)
         text_w = _text_size(lang, lines, px)[0]
         middle = math.ceil(pad_l + text_w + pad_r)
         new_w = caps + middle
@@ -234,7 +235,7 @@ class Map:
         if own:
             old_h, h = h, min(h, cap * (1.9 * len(lines) + 0.4))
         room = h * (0.7 if plate else 1)
-        px = _fit(lang, lines, _start_size(text, cap), w * (MAX_GROW if plate else 1) - (h * 0.6 if plate else 0),
+        px = _fit(lang, lines, _start_size(lang, text, cap), w * (MAX_GROW if plate else 1) - (h * 0.6 if plate else 0),
                   room / len(lines))
         while not plate and px > 6 and _text_size(lang, lines, px)[0] > w:     # text alone must stay inside its box
             px -= 0.5

@@ -38,7 +38,7 @@ LIBRARY = ROOT / 'library'
 # code: (language, font file)
 LANGS = {
     'en': ('English', 'atkinson-bold.ttf'),
-    'ta': ('Tamil', 'mukta-malar.ttf'),
+    'ta': ('Tamil', 'tiro-tamil.ttf'),
     'hi': ('Hindi', 'mukta.ttf'),
     'te': ('Telugu', 'mandali.ttf'),
     'kn': ('Kannada', 'anek-kannada.ttf'),
