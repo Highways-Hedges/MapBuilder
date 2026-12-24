@@ -148,6 +148,22 @@ def test_remake_keeps_a_paid_base_when_the_tags_fail(tmp_path, monkeypatch):
     assert asked[-1][1] == '2:3'
 
 
+def test_remake_sends_the_names_that_were_read_from_the_scan(tmp_path, monkeypatch):
+    from mapbuilder import remake
+    monkeypatch.setattr(proj, 'LIBRARY', tmp_path / 'library')
+    Image.new('RGB', (400, 300), (240, 230, 200)).save(tmp_path / 'scan.jpg')
+    prompts = []
+
+    def ask(pictures, prompt, aspect, transparent):
+        prompts.append(prompt)
+        return Image.fromarray(layer_with_tags()) if transparent else Image.new('RGB', (400, 300))
+    monkeypatch.setattr(remake, 'ask', ask)
+    scan = dict(id='a/b', title='The Nile', region='', period='', keywords=[])
+    remake.remake(dict(scan, names='Regions: ELAM'), tmp_path / 'scan.jpg')
+    remake.remake(scan, tmp_path / 'scan.jpg')
+    assert 'ELAM' not in prompts[0] and prompts[1].endswith('Regions: ELAM\n') and prompts[3] == remake.LABELS_PROMPT
+
+
 def test_remake_request_asks_for_a_transparent_background(monkeypatch):
     """What goes over the wire, with a stand-in for Gemini's server."""
     import base64, io, json, threading
@@ -203,6 +219,28 @@ def stepped_tag_and_pins():
     draw.text((242, 218), 'Tyre', font=font, fill=(40, 30, 20, 255), anchor='mm')
     draw.ellipse([284, 208, 304, 228], fill=(200, 35, 40, 255))
     return np.array(image)
+
+
+def test_a_ribbon_is_cut_beside_its_name_not_in_its_tails():
+    image = Image.new('RGBA', (400, 120), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    for tail in ([(40, 45), (110, 45), (110, 85), (40, 85), (55, 65)], [(360, 45), (290, 45), (290, 85), (360, 85), (345, 65)]):
+        draw.polygon(tail, fill=(190, 160, 105, 255), outline=(120, 90, 50, 255))
+    draw.rectangle([90, 35, 310, 75], fill=(215, 185, 130, 255), outline=(120, 90, 50, 255), width=2)
+    draw.text((200, 55), 'EGYPT', font=ImageFont.truetype(FONT, 26), fill=(20, 15, 10, 255), anchor='mm')
+    ribbon, = tags.find_tags(np.array(image))
+    left = ribbon['box'][0] - ribbon['box'][2] / 2 + ribbon['cut'][0]
+    right = ribbon['box'][0] - ribbon['box'][2] / 2 + ribbon['cut'][1]
+    assert 90 < left < 100 and 300 < right < 311
+
+
+def test_a_tag_that_stands_on_end_is_read_upwards():
+    tag = Image.new('RGBA', (160, 36), (200, 220, 240, 255))
+    ImageDraw.Draw(tag).text((80, 18), 'Jordan', font=ImageFont.truetype(FONT, 18), fill=(0, 0, 0, 255), anchor='mm')
+    layer = Image.new('RGBA', (200, 300), (0, 0, 0, 0))
+    layer.paste(tag.rotate(90, expand=True), (80, 60))
+    jordan, = tags.find_tags(np.array(layer))
+    assert jordan['angle'] == -90 and jordan['box'][2:] == [160, 36] and jordan['lines'] == 1
 
 
 def test_a_stepped_tag_is_redrawn_as_a_plate_and_pins_are_not_tags():

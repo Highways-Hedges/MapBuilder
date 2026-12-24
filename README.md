@@ -22,8 +22,9 @@ It has two pages.
 - **Remake with AI** sends the selected scans to Gemini (`gemini-nano-banana-3`). Each is drawn again as a base
   without names and a transparent layer of English name tags, and becomes a new map in the library. Many atlas
   plates are printed sideways, so it asks whether to turn them first. This needs `pip install google-genai` and
-  `GEMINI_API_KEY` for a project with billing on: two pictures, about 12 US cents a map. Type the names of the
-  tags in the editor afterwards, and compare them with the scan: the AI can misspell or misplace a name.
+  `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) for a project with billing on: two pictures, about 12 US cents a map. Type the names of the
+  tags in the editor afterwards, and compare them with the scan: the AI can misspell or misplace a name, and can
+  draw a modern reservoir on an ancient river.
 - Nothing else in Map Builder uses the network.
 - **Remade as** records which library map was made from the selected scans. Search filters either list.
 

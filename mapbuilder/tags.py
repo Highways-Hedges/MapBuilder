@@ -121,17 +121,21 @@ def _hex(rgb):
     return '#%02x%02x%02x' % tuple(int(round(float(v))) for v in rgb[:3])
 
 
-def _letters(dark, solid):
-    """The letters on a tag -> [(x0, y0, x1, y1)]: dark regions that do not reach the tag's rim, as its border
-    and the folds of a ribbon do."""
-    regions, count = _label(dark)
+def _letters(dark, solid, black):
+    """The letters on a tag -> [(x0, y0, x1, y1)]: dark regions that hold some of the darkest pixels (`black`) and
+    do not reach the tag's rim, as its border and the folds of a ribbon do."""
+    regions, _ = _label(dark)
     rim = _grow(~np.pad(solid, 1), 2)[1:-1, 1:-1]
     found = []
-    for n in set(range(1, count + 1)) - set(np.unique(regions[rim]).tolist()):
+    for n in set(np.unique(regions[black]).tolist()) - {0} - set(np.unique(regions[rim]).tolist()):
         ys, xs = np.nonzero(regions == n)
-        if np.ptp(ys) >= 7:
+        if np.ptp(ys) >= 7 and np.ptp(xs) + 1 > 0.12 * np.ptp(ys):       # thinner is the side of a border
             found.append((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
-    return found
+
+    def around(box):
+        """How many of the others lie inside this one: the outline of a plate goes around its letters."""
+        return sum(box[0] < (x0 + x1) / 2 < box[2] and box[1] < (y0 + y1) / 2 < box[3] for x0, y0, x1, y1 in found) - 1
+    return [box for box in found if around(box) < 2]
 
 
 def slice_sprite(sprite, pad=PAD):
@@ -150,7 +154,7 @@ def slice_sprite(sprite, pad=PAD):
     if paper - darkest < 40:
         return None
     dark = solid & (luma < paper - 0.4 * (paper - darkest))
-    letters = _letters(dark, solid)
+    letters = _letters(dark, solid, solid & (luma < darkest + 0.25 * (paper - darkest)))
     odd = dict(cap=float(np.median([y1 - y0 for _, y0, _, y1 in letters]))) if letters else None
     # the rows the name plate itself covers: a ribbon's tails hang lower than its plate
     plate = np.flatnonzero(solid[:, w // 3:w - w // 3].mean(axis=1) > 0.9)
@@ -160,25 +164,37 @@ def slice_sprite(sprite, pad=PAD):
     rows = slice(top + round((bottom - top) * BAND), bottom - round((bottom - top) * BAND))
     clean = (solid[rows] & ~dark[rows]).all(axis=0)          # columns that are plain tag colour
     inked = dark[rows].any(axis=0)
+    if any((y0 + y1) / 2 < top or (y0 + y1) / 2 > bottom for _, y0, _, y1 in letters):
+        return odd
 
-    def first_clean(columns):
-        """First of three clean columns in a row: where the cap has ended."""
-        run = 0
-        for x in columns:
-            run = run + 1 if clean[x] else 0
-            if run == 3:
-                return x
-        return None
-    a, b = first_clean(range(w)), first_clean(range(w - 1, -1, -1))
+    def plain_run(start, step):
+        """The run of like, clean columns that begins beside the name -> its far end, or None. It stops at the
+        border of the name plate, so it never reaches the tails of a ribbon."""
+        columns = range(start, w if step > 0 else -1, step)
+        near = next((x for x in columns[:12] if 0 <= x + 2 * step < w and clean[[x, x + step, x + 2 * step]].all()), None)
+        if near is None:
+            return None
+        near += 2 * step                                     # past the soft edge of the letter
+        like, end = body[top:bottom, near, :3], near
+        for x in range(near, w if step > 0 else -1, step):
+            if not clean[x] or np.abs(body[top:bottom, x, :3] - like).mean() > 8:
+                break
+            end = x
+        return end
+    if letters:
+        a, b = plain_run(min(x0 for x0, _, _, _ in letters) - 1, -1), plain_run(max(x1 for _, _, x1, _ in letters), 1)
+    else:
+        found = np.flatnonzero(clean)
+        a, b = (int(found[0]), int(found[-1])) if len(found) else (None, None)
     if a is None or b is None or b - a < 6:
         return odd
-    left, right = a - 2, b + 3                               # cut = first clean column / one past the last
-    if any(x0 < left or x1 > right or (y0 + y1) / 2 < top or (y0 + y1) / 2 > bottom for x0, y0, x1, y1 in letters):
-        return odd
+    left, right = a, b + 1                                   # cut = first clean column / one past the last
     ink_cols = np.flatnonzero(inked[left:right]) + left
     if not len(ink_cols):
         return None
     text_l, text_r = int(ink_cols[0]), int(ink_cols[-1]) + 1
+    if letters:
+        text_l, text_r = min(x0 for x0, _, _, _ in letters), max(x1 for _, _, x1, _ in letters)
     ink_rows = np.flatnonzero(dark[rows, text_l:text_r].any(axis=1))
     gaps = np.flatnonzero(np.diff(ink_rows) > 2)
     starts, ends = np.r_[ink_rows[0], ink_rows[gaps + 1]], np.r_[ink_rows[gaps], ink_rows[-1]]
@@ -208,6 +224,8 @@ def find_tags(rgba):
         if len(ys) < MIN_SIDE * MIN_SIDE:
             continue
         cx, cy, w, h, angle = _fit_box(ys.astype(np.float64), xs.astype(np.float64))
+        if h > 1.8 * w:                        # a tag on end, beside a river: its name is read upwards
+            w, h, angle = h, w, -90
         if h < MIN_SIDE:
             continue
         box = [round(float(cx), 1), round(float(cy), 1), round(w), round(h)]
