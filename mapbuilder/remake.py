@@ -65,8 +65,9 @@ curved or stepped; a name on two lines is in one plain rectangle.
 - A tag must not hide what it names: put the tag of a small island or lake beside it.
 - Draw no colour squares or line samples: they are on Image 2 if the map has a key. Put the words of the key beside \
 them, one small cream tag for each.
-- One name per tag. Tags must not touch or cover one another; where places are crowded, move the tag aside and \
-join it to its pin with a thin line.
+- Every name sits on a tag, river and mountain names too: never bare lettering on the map.
+- One name per tag. No tag may touch or overlap another tag: leave a clear gap of bare map between any two. \
+Where places are crowded, make the tags smaller and move them outwards, each joined to its pin by a thin line.
 - Copy every name from Image 1 in English, with the spelling exactly as printed there.
 """
 
