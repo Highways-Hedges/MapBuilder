@@ -4,6 +4,7 @@ Two requests: the scan gives the base, then the scan and the new base together g
 are placed on that base. Needs the `google-genai` package and GEMINI_API_KEY, for a project with billing turned
 on. Every picture is billed to that account. The rest of Map Builder works without it.
 """
+import base64
 import io
 import math
 import re
@@ -76,39 +77,35 @@ def ask(pictures, prompt, aspect, transparent):
     """One request to Gemini -> the picture it made."""
     try:
         from google import genai
-        from google.genai import errors, types
     except ImportError as error:
-        raise RemakeError('The "google-genai" package is not installed. Run: pip install google-genai') from error
+        raise RemakeError('The "google-genai" package is not installed. Run: pip install -U google-genai') from error
     contents = []
     for picture in pictures:
         data = io.BytesIO()
         picture.convert('RGB').save(data, 'JPEG', quality=92)
-        contents.append(types.Part.from_bytes(data=data.getvalue(), mime_type='image/jpeg'))
-    # the google-genai package has no field for the background yet, so it is added to the request as it is sent
-    background = {'generationConfig': {'imageConfig': {'background': 'transparent' if transparent else 'opaque'}}}
+        contents.append({'type': 'image', 'mime_type': 'image/jpeg', 'data': base64.b64encode(data.getvalue()).decode()})
     try:
-        client = genai.Client()
+        client = genai.Client(http_options={'api_version': 'v1beta'})
     except ValueError as error:
         raise RemakeError('No Gemini key found. Set GEMINI_API_KEY and start Map Builder again.') from error
+    if not hasattr(client, 'interactions'):
+        raise RemakeError('The "google-genai" package is too old. Run: pip install -U google-genai')
     try:
-        response = client.models.generate_content(
-            model=MODEL, contents=[*contents, prompt],
-            config=types.GenerateContentConfig(
-                response_modalities=['IMAGE'],
-                image_config=types.ImageConfig(aspect_ratio=aspect, image_size=SIZE),
-                http_options=types.HttpOptions(timeout=600_000, extra_body=background)))
-    except errors.APIError as error:
-        if error.code == 429:
+        answer = client.interactions.create(
+            model=MODEL, input=[*contents, {'type': 'text', 'text': prompt}], store=False, timeout=600,
+            response_format={'type': 'image', 'aspect_ratio': aspect, 'image_size': SIZE, 'mime_type': 'image/png',
+                             'background': 'transparent' if transparent else 'opaque'})
+    except Exception as error:      # the library's own errors differ between versions of google-genai
+        code = getattr(error, 'status_code', None)
+        if code == 429:
             raise RemakeError('Gemini refused the request because the quota is used up. Making pictures has no free '
                               'quota: turn on billing for this key in Google AI Studio.') from error
-        raise RemakeError(f'Gemini returned an error ({error.code}): {error.message}') from error
-    except Exception as error:      # the network library's own errors differ between versions of google-genai
+        if code:
+            raise RemakeError(f'Gemini returned an error ({code}): {error}') from error
         raise RemakeError(f'Could not reach Gemini: {error}') from error
-    for part in response.parts or []:
-        if part.inline_data and not part.thought:
-            return Image.open(io.BytesIO(part.inline_data.data))
-    reason = response.candidates[0].finish_reason if response.candidates else response.prompt_feedback
-    raise RemakeError(f'Gemini sent no picture back ({reason}).')
+    if answer.output_image and answer.output_image.data:
+        return Image.open(io.BytesIO(base64.b64decode(answer.output_image.data)))
+    raise RemakeError(f'Gemini sent no picture back ({answer.status}).')
 
 
 def remake(scan, picture, turn=0, report=lambda text: None):

@@ -161,8 +161,9 @@ def test_remake_request_asks_for_a_transparent_background(monkeypatch):
     class Server(BaseHTTPRequestHandler):
         def do_POST(self):
             seen.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
-            picture = dict(inlineData=dict(mimeType='image/png', data=base64.b64encode(png.getvalue()).decode()))
-            answer = json.dumps(dict(candidates=[dict(content=dict(parts=[picture]), finishReason='STOP')])).encode()
+            picture = dict(type='image', mime_type='image/png', data=base64.b64encode(png.getvalue()).decode())
+            answer = json.dumps(dict(id='1', object='interaction', status='completed', model=remake.MODEL,
+                                     steps=[dict(type='model_output', content=[picture])])).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(answer)))
@@ -183,5 +184,7 @@ def test_remake_request_asks_for_a_transparent_background(monkeypatch):
         server.server_close()
     assert picture.mode == 'RGBA' and picture.size == (30, 20)
     path, body = seen[0]
-    assert remake.MODEL in path
-    assert body['generationConfig']['imageConfig'] == {'aspectRatio': '3:2', 'imageSize': '2K', 'background': 'transparent'}
+    assert path.endswith('/v1beta/interactions') and body['model'] == remake.MODEL and body['store'] is False
+    assert [part['type'] for part in body['input'][0]['content']] == ['image', 'text']
+    assert body['response_format'] == {'type': 'image', 'aspect_ratio': '3:2', 'image_size': '2K', 'mime_type': 'image/png',
+                                       'background': 'transparent'}
